@@ -218,6 +218,7 @@ int main(int argc, char **argv) {
         const char *a = argv[ai];
         if (strcmp(a, "--poem") == 0) { only = 1; continue; }
         if (strcmp(a, "--img") == 0 && ai + 1 < argc) { img = argv[++ai]; continue; }
+        if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) { cmd = "help"; break; }
         if (is_command(a)) { cmd = a; ai++; break; }
         img = a;
     }

@@ -175,6 +175,10 @@ assert_re "--poem prints the poem" 'Noise' "$D" --poem
 assert_exit "help exits 0" 0 "$D" help
 assert_re "help documents cell" 'cell' "$D" help
 assert_re "help documents seeds" 'seeds' "$D" help
+assert_exit "-h exits 0" 0 "$D" -h
+assert_exit "--help exits 0" 0 "$D" --help
+assert_re "-h prints usage" 'usage:' "$D" -h
+assert_re "--help prints usage" 'usage:' "$D" --help
 
 echo "--- semantics: freerun (honest randomness — shape only) ---"
 assert_re "freerun = 32 hex chars" '^[0-9a-f]{32}$' "$D" freerun
