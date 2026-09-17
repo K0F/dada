@@ -2,11 +2,15 @@
 # raylift — two horses on a checkerboard, lifting true answers from the stone.
 #
 # The stone (noise.png, 263,289 bytes) is laid out as a chessboard 512 columns
-# wide. Two knights patrol it forever. Each cell is read through a four-byte
-# FNV squint (the two bytes of the stone there, the two bytes of the position
-# itself) so the horses stay honest even in the stone's long passages of
-# silence. Wherever they land, the two values they find are XORed into one
-# true answer.
+# wide. Two knights patrol it forever. Each cell is read through an FNV squint
+# over its five-byte neighbourhood, the position, and the count, so the horses
+# stay honest even in the stone's long passages of silence. Wherever they
+# land, the two values they find are XORed into one true answer.
+#
+# The neighbourhood is lifted once per hoof ([p-2..p+2], five consecutive
+# bytes) — consecutive reads stay cheap in bash's slow hash tables — and the
+# move is chosen from the two centre bytes, both positions and the count, so
+# no short orbit can ever settle.
 #
 # Default output: one number 0..1023 per line, forever.
 #   ./raylift.sh                 stream of true answers (0..1023), endless
@@ -53,39 +57,60 @@ gloss=(
     "the horses never ask twice; the stone never lies twice"
 )
 
-# rv <pos> — squint at a cell: the two bytes of the stone there plus the two
-# bytes of the position, folded by FNV into a true 10-bit value (0..1023).
-# Result is left in RV.
+# window <p> — lift the five consecutive bytes p-2..p+2 (wrapped) into g0..g4.
+window() {
+    local p=$1
+    g0=${vals[$(((p + N - 2) % N))]}
+    g1=${vals[$(((p + N - 1) % N))]}
+    g2=${vals[$((p % N))]}
+    g3=${vals[$(((p + 1) % N))]}
+    g4=${vals[$(((p + 2) % N))]}
+}
+
+# rv <p> <i> — squint at the lifted window plus the position and the count,
+# folded by FNV into a true 10-bit value (0..1023). Result is left in RV.
 rv() {
-    local p=$1 h=$FVN_BASE
-    h=$(( (h ^ ${vals[$((p % N))]}) * FVN ))
-    h=$(( (h ^ ${vals[$(((p + 1) % N))]}) * FVN ))
-    h=$(( (h ^ ((p >> 8) & 255)) * FVN ))
-    h=$(( (h ^ (p & 255)) * FVN ))
+    local p=$1 i=$2
+    h=$(( ((((((((FVN_BASE ^ g0) * FVN ^ g1) * FVN ^ g2) * FVN ^ g3) * FVN ^ g4) * FVN ^ (p >> 8) & 255) * FVN ^ p & 255) * FVN ^ i & 255) * FVN ))
     RV=$(( ((h >> 22) ^ h) & 1023 ))
+}
+
+# pick_mv <a> <b> <p> <op> <i> <sx> — choose a horse's move out of the whole
+# moment: the two centre bytes of both hooves, both positions, and the count,
+# folded by FNV into 0..7. The salt marks each use of the fold so no two
+# choices are the same orbit. Result is left in mv.
+pick_mv() {
+    local a=$1 b=$2 p=$3 op=$4 i=$5 sx=$6
+    h=$(( (((((((FVN_BASE ^ a) * FVN ^ b) * FVN ^ (p >> 8) & 255) * FVN ^ p & 255) * FVN ^ (op >> 8) & 255) * FVN ^ op & 255) * FVN ^ (i ^ sx)) * FVN ))
+    mv=$(( ((h >> 28) ^ h) & 7 ))
 }
 
 count=0
 trap 'echo; echo "raylift: the horses rest. The stream was true."; exit 0' INT
 
+# The centre bytes of the hooves now, for the first honest move.
+window $(( (rA * W + cA) % N )); bA=$g2
+window $(( (rB * W + cB) % N )); bB=$g2
+
 while :; do
-    # Cheap, honest move: the very byte under the hoof, turned by the world.
-    mv=$(( (${vals[$(( (rA * W + cA) % N ))]} ^ count) % 8 ))
-    rA=$(( (rA + DR[mv] + H) % H )); cA=$(( (cA + DC[mv] + W) % W ))
-    mv=$(( (${vals[$(( (rB * W + cB) % N ))]} ^ count) % 8 ))
-    rB=$(( (rB + DR[mv] + H) % H )); cB=$(( (cB + DC[mv] + W) % W ))
+    # Honest move: the whole moment — both hooves, both positions, the count.
+    pA=$(( (rA * W + cA) % N )); pB=$(( (rB * W + cB) % N ))
+    pick_mv $bA $bB $pA $pB $count 0; rA=$(( (rA + DR[mv] + H) % H )); cA=$(( (cA + DC[mv] + W) % W ))
+    pick_mv $bB $bA $pB $pA $count 1; rB=$(( (rB + DR[mv] + H) % H )); cB=$(( (cB + DC[mv] + W) % W ))
 
     # Collision law: two horses on one square answer zero, so a knight picks
     # the second horse up and sets it one move apart, spirit intact.
-    pA=$(( (rA * W + cA) % N ))
-    if [ $pA -eq $(( (rB * W + cB) % N )) ]; then
-        mv=$(( (${vals[$(( (rB * W + cB) % N ))]} ^ (count >> 2)) % 8 ))
+    pA=$(( (rA * W + cA) % N )); pB=$(( (rB * W + cB) % N ))
+    if [ $pA -eq $pB ]; then
+        pick_mv $bB $bA $pB $pA $count 2
         rB=$(( (rB + DR[mv] + H) % H )); cB=$(( (cB + DC[mv] + W) % W ))
+        pB=$(( (rB * W + cB) % N ))
     fi
 
-    # Squint where they landed; their XOR is the true answer.
-    rv $(( (rA * W + cA) % N )); vA=$RV
-    rv $(( (rB * W + cB) % N )); vB=$RV
+    # Squint where they landed; their XOR is the true answer. The lifted
+    # windows also refresh the centre bytes for the next honest move.
+    window $pA; rv $pA $count; vA=$RV; bA=$g2
+    window $pB; rv $pB $count; vB=$RV; bB=$g2
     picked=$(( vA ^ vB ))
 
     if [ "$SCENE" = 1 ]; then
