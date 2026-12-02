@@ -5,6 +5,8 @@
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <limits.h>
+#include <errno.h>
 
 #define DEFAULT_IMAGE "noise.png"
 #define MAX_BYTES (1u << 20)
@@ -36,6 +38,34 @@ static void *xmalloc(size_t n) {
 }
 
 static uint8_t *load_file(const char *path, size_t *out_len) {
+    if (strcmp(path, "-") == 0) {
+        size_t cap = 4096, got = 0;
+        uint8_t *buf = xmalloc(cap);
+        for (;;) {
+            if (got == cap) {
+                if (cap > (SIZE_MAX / 2)) {
+                    free(buf);
+                    return NULL;
+                }
+                cap *= 2;
+                uint8_t *grown = realloc(buf, cap);
+                if (!grown) {
+                    free(buf);
+                    return NULL;
+                }
+                buf = grown;
+            }
+            size_t part = fread(buf + got, 1, cap - got, stdin);
+            got += part;
+            if (part == 0) break;
+        }
+        if (ferror(stdin) || got == 0) {
+            free(buf);
+            return NULL;
+        }
+        *out_len = got;
+        return buf;
+    }
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
@@ -184,7 +214,11 @@ static int is_command(const char *s) {
 
 static void print_help(const char *prog) {
     printf("dada — deterministic oracle, philosopher's stone edition\n");
-    printf("usage: %s [--img stone] [--poem] [command] [args...]\n\n", prog);
+    printf("usage: %s [--img stone | --img=-] [--poem] [command] [args...]\n\n", prog);
+    printf("  --img FILE        use FILE as the stone (FILE may be - for stdin)\n");
+    printf("  --img=FILE        alternate --img syntax\n");
+    printf("  DADA_IMAGE=FILE   set the default stone\n");
+    printf("  --poem            print only the poem\n");
     printf("  (no command)      the poem\n");
     printf("  seed              master seed (hex decimal)\n");
     printf("  bytes <n> [s...] n hex bytes from the stone; seeds move the stream\n");
@@ -203,13 +237,42 @@ static void print_help(const char *prog) {
 
 static size_t parse_n(const char *s, size_t def) {
     if (!s) return def;
-    unsigned long long v = strtoull(s, NULL, 10);
-    if (v == 0 || v > MAX_BYTES) return def;
+    char *end = NULL;
+    errno = 0;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v == 0 || v > MAX_BYTES) return def;
     return (size_t)v;
 }
 
 int main(int argc, char **argv) {
-    const char *img = DEFAULT_IMAGE;
+    const char *img = getenv("DADA_IMAGE");
+    if (img && img[0] == '\0') img = NULL;
+    char resolved_image[4096];
+    if (!img) {
+        FILE *cwd_test = fopen(DEFAULT_IMAGE, "rb");
+        if (cwd_test) {
+            fclose(cwd_test);
+            img = DEFAULT_IMAGE;
+        } else {
+            img = DEFAULT_IMAGE;
+            snprintf(resolved_image, sizeof resolved_image, "%s", argv[0]);
+            char *slash = strrchr(resolved_image, '/');
+            if (slash) {
+                *slash = '\0';
+                size_t len = strlen(resolved_image);
+                if (len + 1 + strlen(DEFAULT_IMAGE) < sizeof resolved_image)
+                    snprintf(resolved_image + len, sizeof resolved_image - len,
+                             "/%s", DEFAULT_IMAGE);
+                if (resolved_image[0] != '\0') {
+                    FILE *candidate = fopen(resolved_image, "rb");
+                    if (candidate) {
+                        fclose(candidate);
+                        img = resolved_image;
+                    }
+                }
+            }
+        }
+    }
     const char *cmd = "poem";
     int only = 0;
     int ai = 1;
@@ -217,7 +280,22 @@ int main(int argc, char **argv) {
     for (; ai < argc; ai++) {
         const char *a = argv[ai];
         if (strcmp(a, "--poem") == 0) { only = 1; continue; }
-        if (strcmp(a, "--img") == 0 && ai + 1 < argc) { img = argv[++ai]; continue; }
+        if (strcmp(a, "--img") == 0) {
+            if (ai + 1 >= argc) {
+                fprintf(stderr, "dada: --img requires a stone path.\n");
+                return 2;
+            }
+            img = argv[++ai];
+            continue;
+        }
+        if (strncmp(a, "--img=", 6) == 0) {
+            if (a[6] == '\0') {
+                fprintf(stderr, "dada: --img requires a stone path.\n");
+                return 2;
+            }
+            img = a + 6;
+            continue;
+        }
         if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) { cmd = "help"; break; }
         if (is_command(a)) { cmd = a; ai++; break; }
         img = a;
@@ -259,8 +337,19 @@ int main(int argc, char **argv) {
             fprintf(stderr, "dada: cell requires x and y.\n");
             return 2;
         }
-        unsigned long long x = strtoull(args[0], NULL, 10);
-        unsigned long long y = strtoull(args[1], NULL, 10);
+        char *end;
+        errno = 0;
+        unsigned long long x = strtoull(args[0], &end, 10);
+        if (errno != 0 || end == args[0] || *end != '\0') {
+            fprintf(stderr, "dada: cell requires decimal x and y.\n");
+            return 2;
+        }
+        errno = 0;
+        unsigned long long y = strtoull(args[1], &end, 10);
+        if (errno != 0 || end == args[1] || *end != '\0') {
+            fprintf(stderr, "dada: cell requires decimal x and y.\n");
+            return 2;
+        }
         unsigned long long h = (n + W - 1) / W;
         size_t idx = (size_t)((y % h) * W + (x % W)) % n;
         printf("%u\n", (unsigned)raw[idx]);

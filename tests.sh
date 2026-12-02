@@ -20,7 +20,7 @@ cd "$ROOT" || exit 2
 D=./dada
 STONE=noise.png
 W=512
-N=$(stat -c%s "$STONE" 2>/dev/null || echo 0)
+N=$(wc -c <"$STONE" 2>/dev/null | tr -d ' ')
 H=$(( (N + W - 1) / W ))
 
 PASS=0
@@ -190,6 +190,9 @@ assert_in "freerun pick returns a candidate" x y z -- "$D" freerun pick x y z
 
 echo "--- semantics: error paths ---"
 assert_exit "missing stone fails" 2 "$D" --img /no/such/stone
+assert_exit "--img without a path fails" 2 "$D" --img
+assert_re "stdin stone works" '^0x[0-9a-f]{16} [0-9]+$' bash -c 'cat noise.png | ./dada --img - seed'
+assert_re "equals-form img works" '^0x[0-9a-f]{16} [0-9]+$' "$D" --img=noise.png seed
 assert_exit "unknown command-as-image fails" 2 "$D" definitely-not-a-command
 
 echo "--- immutability: live double-run of the whole battery ---"

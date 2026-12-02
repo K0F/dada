@@ -6,11 +6,15 @@ seed — identical output on any machine, with no OS randomness involved.
 
 ## How it works
 
+- splitmix64, seeded with the master seed, produces the byte stream.
+- `--img FILE` uses any other file as the stone, changing the seed.
+- `--img -` reads the stone from standard input.
+- `DADA_IMAGE=FILE` selects a default stone outside the working directory.
+- When `noise.png` is absent from the working directory, the executable looks for
+  it beside the `dada` binary.
 - `noise.png` is a 512×512, 8-bit grayscale PNG of 263,289 bytes.
 - The master seed is the 64-bit FNV-1a hash of the file:
   `0x10436367d2ee9119` (decimal `1171889625618092313`).
-- splitmix64, seeded with the master seed, produces the byte stream.
-- `--img FILE` uses any other file as the stone, changing the seed.
 
 All arithmetic is integer-only, so results are identical across operating systems
 and platforms. `make test` verifies this by running commands twice and
@@ -23,7 +27,7 @@ Requires a C compiler. No other dependencies.
 ```console
 $ make            # cc -O2 -std=c11 -Wall -Wextra -o dada main.c
 $ make test       # determinism smoke test, prints DETERMINISM HOLDS
-$ make check      # the full proof: semantics + immutability (45 assertions)
+$ make check      # the full proof: semantics + immutability
 $ make clean
 ```
 
@@ -47,7 +51,11 @@ behavior change with `make gold`.
 
 ```
 dada [--img FILE] [--poem] [command [args...]]
+dada --img=FILE [--poem] [command [args...]]
 ```
+
+The stone may be a local file, standard input, or a value named by
+`DADA_IMAGE`.
 
 Commands:
 
@@ -68,8 +76,18 @@ Commands:
 
 Flags:
 
-- `--img FILE` — use a different stone (changes the seed).
 - `--poem` — print only the poem.
+- `--img FILE`, `--img=FILE` — use a different stone (changes the seed).
+- `--img -` — read the stone from standard input.
+- `DADA_IMAGE=FILE` — set the default stone for the process.
+
+Examples:
+
+```console
+$ ./dada --img your-file.bin seed
+$ cat your-file.bin | ./dada --img - seed
+$ DADA_IMAGE=your-file.bin ./dada pick red blue
+```
 
 The fourteen interpretations available to `stream`:
 
